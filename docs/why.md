@@ -1,67 +1,36 @@
 # The Representation Is the Interface
 
-_A research note on why this prototype exists._ It is about intent, not implementation. The
-[README](../README.md) is the short version, and [`CODEMAP.md`](../CODEMAP.md) documents the
-system that was actually built and where each piece of it lives.
+_Why this prototype exists, what it has shown so far, and what it still can't see._
 
-This didn't arrive out of nowhere. I have been reading about representation and testing ideas with
-small prototypes for a while — particularly how people represent complex problems, what role spatial
-arrangement plays in thinking, and what a multimodal model could do with either. One idea kept
-pulling harder than the rest:
+I have been reading about representation for a while and testing ideas with small prototypes: how people represent hard problems, what spatial arrangement does for thinking, and what a multimodal model could do with either. One idea kept pulling harder than the rest:
 
-> **Representation might not just be the output of thinking. It might be part of the thinking
-> itself.**
+> **Representation might not just be the output of thinking. It might be part of the thinking itself.**
 
-When someone puts an idea on paper, in a diagram, or on a canvas, they are not only recording a
-thought. They are getting it out of their head, moving it closer to something, pulling it apart,
-grouping it, connecting it. What changes the thought is often not its content but where it sits and
-what it sits beside.
+When someone puts an idea on paper, in a diagram or on a canvas, they are not only recording a thought. They are getting it out of their head, moving it closer to something, pulling it apart, grouping it, connecting it. What changes the thought is often not its content but where it sits and what it sits beside.
 
-Which led to the question this prototype is a test of:
+That led to the question this prototype is built to test: **what happens if an AI can observe that representation directly?**
 
-**What happens if an AI can observe that representation directly?**
+The setup is small. You arrange post-its on a canvas, a machine-readable description of the board updates as you work, and an AI companion watches it change. Now and then it says something about what you did, or proposes an edit you can accept or ignore. Nobody writes a prompt.
 
 ![The canvas with contextual-field overlays, influence badges, and the live canonical-JSON inspector](images/inspector-hero.png)
 
+_The board on the left, and on the right the description the AI reads, updating live._
+
 ---
 
-## The primitives
+## Starting small
 
-I kept the building blocks deliberately small. The goal was never to model every way of thinking —
-it was to build a substrate narrow enough to actually test the hypothesis on.
+I kept the building blocks few on purpose. The goal was never to model every way of thinking, only to build something narrow enough to test the hypothesis on.
 
-| Primitive              | What it carries                                                | Where it lives              | Status         |
-| ---------------------- | -------------------------------------------------------------- | --------------------------- | -------------- |
-| **Ideas**              | The content of a thought — a note, a question, a claim         | `nodes[].content`           | Built          |
-| **Images**             | Thinking isn't only words: a photo, a reference, a visual idea | —                           | **Planned**    |
-| **Semantic relations** | The connection the user drew, and what they called it          | `relations`                 | Built          |
-| **Spatial relations**  | Distance, proximity, grouping — arrangement as a signal        | `spatialContext.influences` | Built          |
-| **Context**            | The field around an idea, rather than the idea alone           | `contextualField.radius`    | Built          |
-| **Attention**          | What the user selects, focuses on, is working on               | —                           | **Planned**    |
-| **Change**             | How all of the above evolves while someone thinks              | the event stream            | Built, spatial |
+An idea is a note with some text, and today that is the only kind of thing on the board: every node is a `post_it`. Between notes there are two kinds of structure, the arrows a person draws and whatever the arrangement implies through distance. Each note can have a reach that decides how far its influence extends. And every move, every arrow and every change of reach can be observed as it happens.
 
-Two of those are honestly empty, and this note marks them rather than implying them.
-
-**Images are planned.** `NodeType` has exactly one concrete member, `post_it`. The Node abstraction
-was built to take more — content is generic at the Node level precisely so an image source or an
-article URL can sit beside `text` later — but nothing has been added to it yet, so today every idea
-on this canvas is words.
-
-**Attention is planned too**, and it is the more interesting gap. Selecting a note already changes
-what the canvas _shows_ you — the field highlights, the influence badges appear — but selection
-never enters the representation. It is not in `CanvasDocument`, it emits no event, and
-`readEpisodeContext` never sends it to the observer. So the AI can see that you moved something and
-cannot see what you are looking at, which is exactly half of the thing this note argues matters.
-
-**Change is built, but only the spatial half of it.** Moves, fields and relations are all reported;
-editing a note's text is not. More on that below, because the omission is deliberate.
+Two things I wanted are missing. There are no images. The node model was built to hold an image or a link beside text, but nothing has been added, so every idea on this canvas is words. And there is no attention. Selecting a note changes what the canvas shows you, but the selection never reaches the AI. That second gap is the more interesting one, and I come back to it below.
 
 ---
 
 ## Three kinds of evidence, kept apart
 
-The three primitives that _are_ built are not the same kind of information, and the design's first
-commitment is that they never get collapsed into one:
+The signals that are built are different kinds of information, and the design's first commitment is that they never get collapsed into one.
 
 ```mermaid
 graph TD
@@ -86,79 +55,57 @@ graph TD
     class relation,arrow,gravity explicit;
 ```
 
-They have different epistemic statuses:
+Content is semantic evidence, what a note says. Spatial influence is an implicit signal, how the notes are organised in space. Relational gravity is an explicit signal, a relationship the person stated by drawing it.
 
-| Signal                 | What does it tell us?                                | Strength          |
-| ---------------------- | ---------------------------------------------------- | ----------------- |
-| **Content**            | What does the node say?                              | Semantic evidence |
-| **Spatial influence**  | How are nodes organized in space?                    | Implicit signal   |
-| **Relational gravity** | What relationship did the user explicitly establish? | Explicit signal   |
+This would be a schema decision if the three always agreed. They don't. Two ideas can sit side by side with no relationship in the person's head, and two ideas at opposite ends of the canvas can be the most connected pair on the board. Collapsing both into one notion of "related" destroys the only signal worth having.
 
-What makes this a real research question rather than a schema decision is that semantic and spatial
-structure genuinely disagree. Two ideas can sit right next to each other with no conscious
-relationship between them. Two ideas can be far apart on the canvas and be the pair most strongly
-connected in the user's head. Collapsing both into one notion of "related" destroys the only signal
-worth having.
+So the document keeps them apart. What the layout implies lives in `spatialContext.influences`. What the person stated lives in `relations`, where every arrow carries its strength as a `gravity` between 0 and 1.
 
-So the representation lets a model reason across all three while keeping their provenance distinct.
-**Spatial influence** is `spatialContext.influences`; **relational gravity** is `relations` — an
-arrow carrying `meta.relation` — and each relation states its strength as a `gravity` between `0`
-and `1`. Two numbers, deliberately never combined in place. If you want to read the code rather than
-the argument, those are the names to grep for.
+The rule is that the two are never _conflated_, which is weaker than never combined, and I mean the difference. A reader that needs one ranking number can have it. The inspector shows an effective strength for every connected pair, a blend that gives the arrow three quarters of the weight and proximity the rest, and the agents that read the whole board get it too. But that number sits beside its two inputs instead of replacing them, and it carries the name of its formula, `intent_weighted`, so the unmixed signals are always still there. The three-quarters weight is a guess. Nothing measures it against a real task yet.
 
 ---
 
 ## Context is a field, not a point
 
-I don't think the meaning of something on a canvas comes only from the thing itself. The space
-around an idea, the other ideas near it, and what the user is doing in that area are all part of
-what it means. So rather than looking at an idea alone, the model looks at a **context field** that
-forms around it.
+I don't think the meaning of something on a canvas comes only from the thing itself. The space around an idea, the ideas near it and what the person is doing in that area are part of what it means. So the model looks at the field that forms around an idea rather than at the idea alone.
 
-Concretely: a Node may declare a radius, and proximity becomes a continuous signal rather than a
-binary one. Nodes have positions, distances, and an influence value derived from those distances.
+Concretely, a note can declare a radius, and proximity becomes a continuous signal instead of a yes or no. A neighbour inside the reach receives influence that fades with distance. A neighbour outside it receives nothing.
 
-![Two post-its with contextual fields drawn as overlapping dashed reach circles](images/contextual-field-overlay.png)
+![Three post-its with two contextual fields drawn as overlapping dashed reach circles](images/contextual-field-overlay.png)
 
-This is deliberately not an edge. **Spatial proximity is an implicit signal of organization.** It
-does not mean:
+_Two notes with a reach, drawn as dashed circles. The third note has none._
+
+This is not an edge. Proximity is an implicit signal of organisation. It does not mean:
 
 > "These two concepts are semantically related."
 
 It means:
 
-> "The user has positioned these things within a particular spatial context."
+> "The person has positioned these things within a particular spatial context."
 
-That distinction is most of the work when interpreting a canvas.
+That distinction is most of the work of interpreting a canvas.
 
-It is also directional, which is easiest to see on the canvas itself. Selecting a node badges every
-node it is spatially related to, in both directions at once:
+Influence is also directional, which is easiest to see on the canvas. Selecting a note badges every note it is spatially related to, in both directions at once. With User research selected, the badge over Design spike reads:
 
 ```text
-→ 0.167     how much the selected node reaches this one
-← 0.375     how much this one reaches the selected node
-500 u       centre-to-centre distance — symmetric, so stated once
+→ 0.116     how much the selected note reaches this one
+← 0.000     how much this one reaches the selected note
+442 u       centre-to-centre distance, symmetric, so stated once
 ```
 
-![The selected post-it, with each in-range note badged by its incoming and outgoing influence and the distance between them](images/influence-badges.png)
+![The selected post-it, with each in-range note badged by its outgoing and incoming influence and the distance between them](images/influence-badges.png)
 
-Two nodes with different reach influence each other by different amounts. That asymmetry is a fact
-about the layout, and no semantic relation is involved in it anywhere.
+User research has a wide reach, so it touches Design spike from 442 units away. Design spike's reach is shorter. It gets as far as Launch Friday, 366 units away, and stops short of User research, so its influence back is zero. One distance, two answers, and no semantic relation anywhere in it.
 
 ---
 
-## A relation is a different claim entirely
+## An arrow is a different claim
 
-Connecting two things isn't just linking them. It is saying there is a specific relationship there —
-and that it came from the user rather than from the arrangement.
+An arrow says something proximity can't: that there is a specific relationship between two notes, and that a person put it there. The system records it separately from proximity.
 
-When a user draws an arrow from one node to another, the system records that relation separately
-from spatial proximity.
+![Four post-its spread across the canvas, with two arrows connecting them, one labelled 'constrains'](images/gravity-canvas.png)
 
-![Four post-its spread across the canvas, with two arrows connecting them — one labelled 'constrains'](images/gravity-canvas.png)
-
-The arrow is a form of **relational gravity**: a user-authored force that explicitly establishes a
-connection. What the canvas above says, in the canonical JSON:
+Call it **relational gravity**, a force the person authors. Here is what the board above says, in the document:
 
 ```json
 "relations": {
@@ -167,28 +114,22 @@ connection. What the canvas above says, in the canonical JSON:
 }
 ```
 
-The second relation has no `type`, and that absence is deliberate. An unlabelled arrow means
-"connected, and the user didn't say why", which is a different claim from `related_to` — inventing
-that word would be exactly the inference this representation refuses to make.
+The second relation has no `type`, and that absence is on purpose. An unlabelled arrow means "connected, and I didn't say why". That is a different claim from `related_to`, and inventing the word would be the very inference this representation refuses to make.
 
-`gravity` is how strongly the user says the relation holds, and both of these are at `1` because
-drawing an arrow deliberately is the strongest assertion the tool offers — the number is the force
-made explicit rather than assumed. It can be turned down to say "related, but loosely", and nothing
-about the layout moves it: unlike `influence`, it is not a function of where the notes sit.
+`gravity` is how strongly the person says the relation holds. Both arrows here are at `1`, because drawing an arrow on purpose is the strongest assertion the tool offers. It can be turned down to say "related, but loosely", and nothing about the layout moves it. Influence is a function of where the notes sit. Gravity isn't.
 
-A relationship stays strong even when the user drags the nodes apart, while spatial influence
-changes continuously as they move. The two layers therefore respond to entirely different events:
+So an arrow stays at full strength when its notes are dragged apart, while influence changes with every move. The two layers answer to different events:
 
 ```mermaid
 flowchart TB
-    subgraph si["Spatial influence — continuous"]
+    subgraph si["Spatial influence (continuous)"]
         direction LR
-        move["user moves a node"] --> scores["every influence score changes"]
+        move["the person moves a note"] --> scores["every influence score changes"]
     end
-    subgraph rg["Relational gravity — discrete"]
+    subgraph rg["Relational gravity (discrete)"]
         direction LR
-        draw["user draws or removes an arrow"] --> set["the relation set changes"]
-        move2["user moves a node"] -.->|"no effect"| set
+        draw["the person draws or removes an arrow"] --> set["the relation set changes"]
+        move2["the person moves a note"] -.->|"no effect"| set
     end
     si ~~~ rg
 
@@ -198,27 +139,28 @@ flowchart TB
     class draw,set,move2 explicit;
 ```
 
+That separation is clean as long as every arrow came from the person, and that is no longer quite true. Since the companion learned to propose arrows, which I come to below, an arrow it suggested and the person accepted also lands in `relations`, at full gravity, because accepting it is the same explicit claim as drawing it. The canvas still tells the two apart, since an accepted agent arrow is drawn grey and dashed. The document doesn't. The record that should hold "what the person said" now also holds "what the person agreed to when the AI said it", and nothing marks which is which. For a design built on keeping the provenance of evidence apart, I think that is the sharpest open problem it has.
+
 ---
 
 ## Grounding
 
-If the AI is going to be multimodal about this — to see the canvas as well as read it — then the
-machine-readable representation has to be explicitly tied to the rendered one.
+If the AI is going to see the canvas as well as read it, the machine-readable representation has to be tied explicitly to the rendered one.
 
-Each node has a stable identity and can be mapped to a specific visual object:
+Every note and every arrow has a stable identity that maps to a specific visual object:
 
 ```mermaid
 flowchart LR
     subgraph entity["JSON entity"]
         direction TB
-        id["node id"]
+        id["id"]
         content["content"]
         coords["spatial coordinates"]
         meta["metadata"]
         rel["relations"]
     end
     ground{{"grounding layer"}}
-    visual["visual object<br/><i>N1 — pixels 80,80 to 560,400</i>"]
+    visual["visual object<br/><i>N1: pixels 80,80 to 560,400</i>"]
 
     id --> ground
     content --> ground
@@ -231,61 +173,52 @@ flowchart LR
     class ground bridge;
 ```
 
-This removes an important ambiguity. Instead of asking the model to work out for itself that a JSON
-object corresponds to a particular region of an image, the representation states the mapping.
+That removes an ambiguity. The model doesn't have to work out which region of an image belongs to which object, because the representation states the mapping, and it can reason about:
 
-The model can therefore reason about:
+> **N3 → this exact visual object → this exact position → this exact content → these exact relationships.**
 
-> **N3 → this exact visual object → this exact position → this exact content → these exact
-> relationships.**
+In practice that means an exported image in which every note is outlined and labelled and every arrow carries a badge, plus a block of JSON that says which label is which:
 
-In practice that means an exported PNG with every node outlined and labelled, and a JSON block that
-says which label is which id:
-
-![The exported PNG — each post-it outlined in pink and labelled N1, N2, N3](images/grounded-screenshot.png)
+![The exported PNG: each post-it outlined in pink and labelled N1, N2, N3, and the relation arrow badged R1 g 0.60](images/grounded-screenshot.png)
 
 ```json
 "grounding": {
-	"image": { "width": 1440, "height": 1477 },
+	"image": { "width": 1520, "height": 1160 },
 	"nodes": {
-		"N1": { "nodeId": "aeb30231-…", "bbox": [80, 80, 560, 400] },
-		"N2": { "nodeId": "cb19cf1f-…", "bbox": [880, 160, 1360, 480] }
+		"N1": { "nodeId": "research", "bbox": [80, 80, 560, 400] },
+		"N2": { "nodeId": "design", "bbox": [960, 160, 1440, 480] },
+		"N3": { "nodeId": "launch", "bbox": [540, 760, 1020, 1080] }
+	},
+	"relations": {
+		"R1": { "relationId": "r1", "bbox": [428, 400, 659, 741], "badge": [543, 570] }
 	}
 }
 ```
 
-One note on counting, because it is the first thing that looks like a contradiction: this note
-describes **three** kinds of evidence, while the canonical document has
-[four layers of context](../CODEMAP.md#the-four-layers-of-context). Both are right. Grounding is
-not a fourth signal about meaning. It is an index from the representation into screenshot pixels,
-and it gets its own layer precisely because it speaks in a different coordinate system from the
-other three.
+The arrow's badge reads `R1 g 0.60`, and both halves earn their place. The `g` says the number is a gravity, not a distance or a size, of which an image already has plenty. The `R1` tells two arrows at the same gravity apart, and it is the key into `relations` above, so the mark in the picture joins to the record in the JSON the way `N1` does for a note.
 
-### What the Gemini tests showed — an informal observation
+One note on counting, because it looks like a contradiction. This essay describes three kinds of evidence, while the document has [four layers of context](../CODEMAP.md#the-four-layers-of-context). Grounding is not a fourth signal about meaning. It is an index from the representation into the pixels of a screenshot, and it gets its own layer because it speaks in a different coordinate system.
 
-I tested the representation by giving Gemini both the **grounded visual canvas** and the
-**machine-readable JSON**, then asking it to reason over the environment in several ways: ground
-each entity to its visual object, reason about position and proximity, compare conceptual
-relationships against the spatial organization, and separate relations that were explicitly drawn
-from ones merely inferable from content or distance.
+---
 
-This was hand-run, and **no transcripts or fixtures from it are checked into this repository** —
-read it as the reason the design felt worth continuing, not as a result. The canvas below is a
-**reconstruction** of the structure I was testing; the sessions themselves left nothing behind.
+## What a model did with it
 
-![The same four notes exported as a grounded screenshot, each outlined in pink and labelled N1 to N4, with both relation arrows visible](images/gravity-canvas-grounded.png)
+I tested the representation by giving Gemini the grounded image and the JSON together, then asking it to ground each entity to its visual object, reason about position and proximity, compare conceptual relationships with the spatial layout, and separate relations that were drawn from ones merely inferable from content or distance.
 
-The model could identify the explicit structure the arrows assert while independently deriving a
-different structure from the content of the notes:
+I ran it by hand and kept no transcripts, so read it as the reason the design felt worth continuing, not as a result. The image below reconstructs the board I was testing and was exported at the time, before arrows were grounded, which is why its two arrows have no badges.
+
+![The same four notes exported as a grounded screenshot, each outlined in pink and labelled N1 to N4, with both relation arrows visible but unbadged](images/gravity-canvas-grounded.png)
+
+The model identified the structure the arrows assert, and separately derived a different one from what the notes say:
 
 ```mermaid
 flowchart TB
-    subgraph drawn["What the user drew — explicit"]
+    subgraph drawn["What the person drew (explicit)"]
         direction LR
         e4["N4"] --> e1["N1"]
         e3["N3"] --> e2["N2"]
     end
-    subgraph read["What the content implies — inferred"]
+    subgraph read["What the content implies (inferred)"]
         direction LR
         s4["N4"] --> s3["N3"] --> s1["N1"] --> s2["N2"]
     end
@@ -297,17 +230,15 @@ flowchart TB
     class s1,s2,s3,s4 semantic;
 ```
 
-The interesting result is not that the model found the "correct" graph. It is that the
-representation let it **see the disagreement between two layers of evidence** instead of averaging
-them into one. That is a much more interesting capability.
+What interested me is not that it found the "correct" graph. It is that the representation let it **see the disagreement between two layers of evidence** instead of averaging them into one.
 
 ---
 
-## The representation is not static
+## Change, not state
 
-This is the part I find most interesting, and it is where the design stops being a schema.
+This is the part I find most interesting, and where the design stops being a schema.
 
-Representation isn't a thing you arrive at. It is a thing that changes while you think:
+Representation isn't a thing you arrive at. It changes while you think:
 
 I move an idea.  
 I bring another idea next to it.  
@@ -315,104 +246,84 @@ I make a connection.
 I select one and work on it.  
 Then I change my mind.
 
-For an AI, the most important information might not be the final state of the canvas at all. It
-might be the **process of change** — which means the representation has to make change observable,
-not just state.
+For an AI, the most useful information might not be the final board at all. It might be the **process of change**, so the representation has to make change observable, not only state.
 
-(Line four of that list is the one that isn't there. Selecting something and working on it is
-attention, and attention leaves no trace in the representation — so of those five moves, the
-prototype can see four.)
+It does that without keeping a second copy of anything. Two snapshots of the document are compared, and the difference is restated as an ordered stream of events: a note moved, a field entered or left, an arrow drawn, a gravity turned down. A drag produces an event on every frame, so the events are grouped into an **episode**, everything between one pause and the next, folded into a single before and after that reads like one gesture.
 
-It does, and it does it without keeping a second copy of anything. `diffCanvas(before, after)` is
-handed two documents rather than holding a history; `deriveEvents` restates that diff as an ordered
-event stream; and because a continuous drag emits an event per store tick, the events are then
-grouped into an **episode** — everything between one pause and the next, folded into a single
-before → after that reads like one gesture.
+![The event stream after the walkthrough: B dragged out of range with influence 0, the A→B relation intact at gravity 1.00, and field_exited, node_moved and relation_created in the event log](images/event-stream.png)
 
-![The event stream after the walkthrough: B dragged out of range with influence 0, the A→B relation intact at gravity 1.00, and field_exited / node_moved / relation_created in the event log](images/event-stream.png)
+That panel is the whole argument in one screenshot. Note B has been dragged far out of A's reach and its influence has fallen to `0.000`, while the arrow from A to B still stands at `1.00`. Proximity and intent moved independently, and the stream reported them independently, as a `field_exited` and never a `relation_deleted`, because moving a note cannot revoke a claim the person made. The pair's effective strength is `0.750`, held up by the arrow alone.
 
-The panel above is the whole argument in one screenshot: a note dragged far out of range, its
-spatial influence collapsed to `0.000`, and the relation the user drew still standing at `1.00`.
-Proximity and intent moved independently, and the stream reported them independently — never a
-`relation_deleted`, because moving a note cannot revoke a claim the user made.
+The fourth line of that list is the one the prototype can't see. Selecting a note and working on it is attention, and attention leaves no trace, so of those five moves it sees four.
 
-**Editing a note's text emits no event, and that is a decision rather than an oversight.** The event
-vocabulary is deliberately spatial. A `content_changed` event would be the first one that isn't, and
-semantic structure is the part of this picture the model still refuses to claim — so there is no
-event for it to claim with. It is pinned by a test so it stays a decision. It is also, along with
-attention, the most obvious thing missing.
+Editing a note's text emits no event either, and that is a decision. The event vocabulary is spatial. A text event would be the first that isn't, and the meaning of the words is the part of the picture the system still won't make claims about. The AI reads the new text the next time it is asked; a rewrite just never prompts it. A test pins this so it stays a decision.
 
 ---
 
-## The AI decides when to speak
+## Deciding when to speak
 
-The AI's role here isn't to comment on everything. It observes the changes, interprets them in
-context, and decides whether any of it is actually worth saying. The user makes a few changes,
-pauses, and if there is something worth pointing out, the companion says it.
+The AI isn't there to comment on everything. It watches the changes, reads them in context, and decides whether any of it is worth saying. Usually it isn't.
 
 ```mermaid
-flowchart LR
-    store(["tldraw store"]) --> doc[["CanvasDocument"]]
-    doc --> diff["diffCanvas"]
-    diff --> events["deriveEvents"]
-    events --> stream[["event stream"]]
-    stream --> episode["episode<br/><i>after a pause (1.2s, adaptive)</i>"]
+flowchart TB
+    events[["event stream"]] --> episode["episode<br/><i>after a pause</i>"]
     episode --> gate{"meaningful?"}
+    gate --> slot["a slot in the queue"]
+    slot --> model{{"observer reads the change"}}
+    reading[("standing reading<br/>of the board")] -.-> model
+    model --> door{"still true?"}
+    door --> voice["a spoken remark"]
     gate -.->|"no"| quiet["silence"]
-    gate --> model{{"observer<br/>reads the meaning"}}
-    model -.->|"speak: false"| quiet
-    model --> voice["a spoken remark"]
+    model -.->|"nothing to say"| quiet
+    door -.->|"too old, or<br/>the board moved on"| quiet
 
     classDef built fill:#eef7ee,stroke:#5a5,color:#243;
     classDef hush fill:#f4f4f5,stroke:#999,color:#444;
-    class store,doc,diff,events,stream,episode,gate,model,voice built;
+    classDef held fill:#eef2fb,stroke:#55a,color:#224;
+    class events,episode,gate,slot,model,door,voice built;
     class quiet hush;
+    class reading held;
 ```
 
-Two gates, and they answer different questions. The first is local, cheap and deliberately dumb: an
-episode carrying no structural change and only sub-threshold influence nudges is dropped before it
-reaches the network. Everything that survives is worth _asking_ about — and the model then decides
-whether it is worth _speaking_ about. **Silence is a first-class answer**, returned as structured
-output rather than detected in prose, and it is the normal outcome for most episodes.
+There are three gates, and each answers a different question.
 
-What the observer receives is not raw ids. The episode's `NodeId`s are resolved against the live
-canvas into the notes' own text, along with every relation currently touching them — including
-arrows drawn ten episodes ago, because "you pulled them apart but kept the connection" is only
-legible if the arrow is in the picture. The last few remarks ride along too, so it varies its
-phrasing instead of narrating the same trend at every pause.
+The first is local, cheap and dumb on purpose. An episode with no structural change, only influence nudges too small to matter, is dropped before it reaches the network. Whatever survives is worth _asking_ about.
 
-Then I combined this with voice. I make a few changes on the canvas, pause, and the companion may
-say something — sometimes about a connection, sometimes about two ideas drawing together, sometimes
-just an observation about the thing I am working on. The words are released as the voice says them,
-so the sentence arrives at the pace it is spoken rather than sitting silently on screen waiting for
-audio.
+The second is the model's. It decides whether the change is worth _speaking_ about, and **silence is a first-class answer**, returned as structured output rather than detected in prose. It is the most common outcome.
 
-![The companion's top-centre chip carrying its latest remark, with the transcript open beneath it showing both — one about three notes clustering, one about the arrow drawn to a note far across the canvas](images/companion-remark.png)
+The third exists because thinking takes time and people keep working. Every gesture gets a slot in a queue, the thinking runs in parallel, and the remarks are spoken in the order the gestures happened. Up to four can wait, shown as a row of small chips under the companion that you can dismiss one by one. By the time a remark's turn comes the board may have moved on, so it is checked at the door. A remark older than thirty seconds is dropped, and so is one about a note since deleted or a drag since undone. That gives silence a second form. The model had something to say, and it stopped being true before it could be said.
 
-Both of those are what the model actually said to the canvas underneath them. The transcript reads
-newest first, so the one on top came second — an arrow drawn to a note on the far side of the
-canvas, which is exactly the case the separation of signals exists for: proximity says those two
-are unrelated, and the user has just said otherwise. The one below it came first, from three notes
-drifting into one another's fields. The top one reads "Onboarding time now points explicitly to pricing not being the objection — the friction story is sharpening into a cause."; the one below it, "Churn, onboarding, and the ticket spike are converging — early friction may be the common thread."
+What the observer receives is not a list of ids. The notes in the episode arrive as their own text, with every arrow touching them, including arrows drawn ten episodes ago, because "you pulled them apart but kept the connection" only makes sense if the arrow is in the picture. The last few remarks come along too, so it varies its phrasing instead of narrating the same trend at every pause.
 
-The pause before it speaks is real and it is measured: 1.2 seconds for the episode to close (it
-adapts upward, to at most four), a median of 3.1 for the model to decide, and 1.6 more to first
-sound from the voice. Roughly six seconds from "user stops dragging" to the first sound. A hint
-covers the last 4.7 of those, naming the job it is on rather than spinning.
+It also gets a standing reading of the board. A separate pass reads the whole board and writes down what it takes the board to be about: the themes and which notes belong to each, a one-line reading, the story the notes tell, and the tensions between them. Every later request carries that reading, along with how far the board has drifted since it was taken. Drift counts what changes meaning. A note added or removed scores three, an arrow drawn or removed two, a cluster tightening one, and a drag nothing, so tidying the layout never pays for a re-read. At six, the board is read again. The observer ends up judging each gesture against a picture of the whole board rather than the gesture alone.
 
-This feels quite different from a chatbot. I'm not handing the model a prompt — I'm building a
-representation, and it is watching that representation change.
+Then I added voice. I make a few changes, pause, and the companion may say something about a connection, about two ideas drawing together, or about the note I'm working on. The words appear as the voice says them, so the sentence arrives at the pace it is spoken instead of sitting on screen waiting for audio.
+
+![The companion's top-centre chip carrying its latest remark, with the transcript open beneath it showing both remarks, one about three notes clustering and one about the arrow drawn to a note far across the canvas](images/companion-remark.png)
+
+Both remarks are what the model said about the board beneath them. The transcript reads newest first, so the top one came second. It is about an arrow drawn to a note on the far side of the canvas, the case the separation of signals exists for: proximity says those two notes are unrelated, and the person has just said otherwise. The model read the arrow as the onboarding note pointing at pricing not being the objection, and the friction story sharpening into a cause. The earlier remark came from three notes drifting into one another's fields, and named early friction as their possible common thread.
+
+The wait before it speaks is real and measured. The episode closes after 1.2 seconds of quiet, and that pause stretches, up to four seconds, when the person's pauses keep turning out not to be endings. The model takes a median of 3.1 seconds to decide and the voice 1.6 more to make its first sound, so roughly six seconds pass between "stopped dragging" and the voice. A small hint covers the last 4.7 of them and names what the companion is doing instead of spinning.
+
+It feels nothing like a chatbot. I'm not handing the model a prompt. I'm building a representation, and it is watching that representation change.
 
 ---
 
-## The representation becomes a shared space
+## Attention runs one way
 
-Which brings up the claim I actually care about.
+Back to the gap from the beginning. Attention is the piece I care about most, and half of it is built, in the opposite direction from the one I set out to build.
 
-**The representation becomes a shared space between the human and the AI.** The human manipulates
-it. The AI observes and interprets it. What the AI says changes the human's thinking, which changes
-the representation again. The interaction stops being a one-way `input → output` relationship and
-becomes a loop.
+The person can see the companion's attention. While it speaks, the notes its remark is about are lit, a soft region around them and a ring on each, gone when the remark ends. By default the camera follows and frames those notes, so a remark about something off-screen brings it into view. You always know what the AI is looking at.
+
+The reverse isn't true. Selecting a note lights up its field and brings up the influence badges, but the selection never enters the document, fires no event and never reaches the observer. The AI can see that you moved something and can't see what you're looking at. A shared space where only one side's gaze shows is half of what this essay argues for, and it is the half I would build next.
+
+---
+
+## A shared space
+
+Which brings me to the claim I care about most.
+
+**The representation becomes a shared space between the human and the AI.** The human manipulates it. The AI observes and interprets it. What the AI says changes the human's thinking, which changes the representation again. The interaction stops being a one-way `input → output` relationship and becomes a loop.
 
 ```mermaid
 flowchart TB
@@ -423,33 +334,32 @@ flowchart TB
     change --> reasoning["The observer's<br/>interpretation"]
     reasoning --> spoken["A spoken remark"]
     spoken --> thinking
-    reasoning --> extend["AI writes into<br/>the representation<br/><i>(proposed, not automatic)</i>"]
+    reasoning --> extend["The AI proposes edits<br/><i>(ghosts until accepted)</i>"]
     extend --> thinking
 
     classDef built fill:#eef7ee,stroke:#5a5,color:#243;
     class thinking,interaction,canvas,rep,change,reasoning,spoken,extend built;
 ```
 
-Green is what runs today, and now that includes the grey arrow. Observation still only speaks —
-watching the representation and interpreting it stops at a sentence, by design, and always will.
-But grouping-by-intent and whole-board reflection reach further: propose which notes belong
-together, or read the board through a chosen lens and propose new notes and arrows to add. Each
-shows its proposal as a ghost first, and nothing lands until the human accepts it — one item, or
-all of them. The loop still closes through the human on every edit; it just no longer requires the
-human to have thought of the edit first.
+All of that loop runs today, including the branch where the AI writes. Observation still only speaks; watching stops at a sentence, by design. Two other actions go further. One proposes which notes belong together. The other reads the whole board through a lens you pick, a critic, an analyst, a gap finder or a synthesizer, and proposes new notes and arrows. Every proposal appears as a ghost, and nothing lands until the person accepts it, one item at a time or all at once.
 
-The five things below were written as what "an observer in that position" could notice, before any
-of this existed. One of them is now a persona by name — `gap-finder` reflects on exactly "an
-unexplored gap between two conceptual clusters." The rest still describe an observer that notices
-and proposes on its own, mid-gesture, with no button pressed — which is still the gap: reflection
-runs only on request, and grouping only on request or under a cooldown after a silence the board's
-shape earns.
+![A reflection pending on the canvas: proposed notes as dashed ghost cards, and a panel listing each proposed note and arrow with accept and dismiss controls](images/agent-write-back.png)
+
+_A reflection waiting on the board. Its reading sits at the top, the proposed notes stand to the right as ghosts, and the panel lists each proposal with its own accept and dismiss._
+
+The person holds the pen on every edit. The loop still closes through them; it just no longer needs them to have thought of the edit first.
+
+Only grouping arrives unasked, and only after a gesture the observer chose to stay quiet about, on a board with a few scattered ideas, at most once a minute. Reflection runs only when someone asks.
+
+Before any of this existed, I listed what an observer in that position might notice:
 
 - two semantically related ideas that have become spatially separated,
 - a cluster forming around a concept,
 - an explicit relation that conflicts with the surrounding spatial structure,
 - an unexplored gap between two conceptual clusters,
-- a new pattern emerging from how the user is manipulating the canvas.
+- a new pattern emerging from how the person is manipulating the canvas.
+
+One is now a lens by name: the gap finder reflects on the fourth. The others describe an observer that notices and proposes on its own, mid-gesture, with nothing pressed, and that is still ahead.
 
 ---
 
@@ -457,26 +367,19 @@ shape earns.
 
 Being specific about this is most of the value of a note like this one.
 
-| Missing                    | What it would take                                                                                                                                                                          |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Image nodes**            | A second `NodeType` with its own shape util and tool. The Node abstraction was built for it; nothing uses it yet                                                                            |
-| **Attention**              | Selection and focus entering `CanvasDocument` and the episode, rather than only driving the overlay                                                                                         |
-| **Semantic change events** | A `content_changed` event — the first non-spatial one, which is why it hasn't been added lightly                                                                                            |
-| **Unprompted write-back**  | The observer proposing an edit off its own back. Reflection runs only on request; grouping on request, or after a cooldown-gated silence — never as a third option beside speak/stay-silent |
-| **A relation vocabulary**  | `explains`, `supports`, `contradicts` as known types, rather than whatever word the user typed                                                                                              |
+Three gaps are in the representation. There are no image nodes; the model was built for a second kind of node and none exists. The person's attention never enters the document or the episode, only what the canvas draws. And a change in meaning has no event, because a text event would be the first non-spatial one and hasn't been added lightly.
 
-Nothing about the current prototype answers the hypothesis. It is a system that works well enough to
-let me think about it.
+Three more are in the AI's part of the loop. It has no initiative to write: it never decides on its own that an edit beats a remark. It has no vocabulary for relations, so `explains`, `supports` and `contradicts` mean whatever someone typed, not types the system knows. And it leaves no signature, since an arrow it proposed and the person accepted looks, in `relations`, exactly like one the person drew.
+
+Nothing about the prototype answers the hypothesis. It works well enough to let me think about it.
 
 ---
 
 ## Where this points
 
-Underneath the canvas experiment there is a broader claim about structure:
+Underneath the canvas experiment is a broader claim about structure:
 
-**A canvas can be treated as a spatial computational substrate rather than merely a rendering
-surface.** Traditional digital environments organize information mostly through explicit hierarchy.
-Here, structure comes from configuration instead:
+**A canvas can be treated as a spatial computational substrate rather than merely a rendering surface.** Most digital environments organise information through explicit hierarchy. Here, structure comes from configuration instead:
 
 ```mermaid
 flowchart TB
@@ -498,27 +401,24 @@ flowchart TB
     class a,b,c,d new;
 ```
 
-Something doesn't need to be _inside_ a folder to belong to the same conceptual context. It may
-simply need to **converge spatially** with other entities.
+Something doesn't need to be _inside_ a folder to belong to the same context. It may only need to **converge spatially** with other things.
 
 And the broader hypothesis:
 
-> **If we turn an interactive environment into an explicit machine-readable representation, AI can
-> reason over the environment itself rather than only over the content rendered inside it.**
+> **If we turn an interactive environment into an explicit machine-readable representation, AI can reason over the environment itself rather than only over the content rendered inside it.**
 
-This connects naturally to the **Tools for Thought** tradition. The goal is not to replace the
-human's thinking with an AI system. It is to give the AI access to the same external representational
-space the human is already thinking in, and let it participate there.
+This sits in the **Tools for Thought** tradition. The goal is not to replace the human's thinking with an AI. It is to give the AI access to the same external space the human is already thinking in, and let it take part there.
 
 Which is why I no longer think the interesting framing is:
 
 > _"What happens when AI is given a representation of thinking rather than a prompt?"_
 
-**The canvas is not the interface to the AI. The representation is.** The canvas is the environment
-where the human thinks; the representation is the common ground where the human and the AI observe
-the same thinking process in different ways. So the question goes one step further:
+**The canvas is not the interface to the AI. The representation is.** The canvas is where the human thinks. The representation is the common ground where the human and the AI watch the same thinking in different ways. So the question goes one step further:
 
 > _"What happens when AI shares the representation through which our thoughts are evolving?"_
 
-I don't know where that goes yet. But it is a more interesting thing to explore than
-`input → model → output`, and this prototype exists to make it testable rather than to answer it.
+I don't know where that goes yet. It is a more interesting thing to explore than `input → model → output`, and this prototype exists to make it testable rather than to answer it.
+
+---
+
+_The [README](../README.md) is the short version of this argument. [`CODEMAP.md`](../CODEMAP.md) documents the system that was actually built, and where each piece of it lives._
